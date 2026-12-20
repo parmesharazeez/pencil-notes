@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pencil Notes">
+<title>Pencil Notes</title>
+<style>
+:root{--desk:#262b36;--bar:#1c2029;--line:#363d4c;--ink:#e9ecf3;--dim:#98a1b5;--accent:#8fb1ff;--btn:#2c3342}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--desk);color:var(--ink);font:15px -apple-system,system-ui,"SF Pro Text",sans-serif;overscroll-behavior:none}
+body{height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);overflow:hidden}
+.row{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--line);overflow-x:auto;flex:none}
+button{font:inherit;color:var(--ink);background:var(--btn);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-height:40px;white-space:nowrap}
+button:disabled{opacity:.35}
+button.on{background:var(--accent);color:#10131a;border-color:var(--accent)}
+button.primary{background:var(--accent);color:#10131a;border-color:var(--accent);font-weight:600}
+button.danger{color:#ff9a9a}
+#title{flex:1;min-width:140px;font:600 21px ui-serif,"New York",Georgia,serif;background:transparent;border:0;color:var(--ink);padding:6px 4px;outline:none}
+#status{color:var(--dim);font-size:13px;white-space:nowrap}
+#status.err{color:#ff9a9a}
+.sep{width:1px;height:26px;background:var(--line);flex:none;margin:0 4px}
+.sw{width:32px;height:32px;min-height:0;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,.18);flex:none}
+.sw.on{outline:2px solid var(--ink);outline-offset:2px}
+input[type=range]{accent-color:var(--accent);width:120px;flex:none}
+#wrap{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:16px 0 96px}
+#sheet{position:relative;margin:0 auto;background:#fcfcfa;border-radius:3px;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#live{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#pager{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:6px;align-items:center;background:rgba(28,32,41,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:999px;padding:6px 8px}
+#pager span{min-width:56px;text-align:center;color:var(--dim)}
+#pager button{border-radius:999px}
+dialog{background:var(--bar);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(520px,92vw)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{margin:0 0 12px;font:600 20px ui-serif,"New York",Georgia,serif}
+dialog p,dialog li{color:var(--dim);line-height:1.5}
+dialog ol{padding-left:20px;margin:8px 0 14px}
+dialog input[type=text]{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#12151b;color:var(--ink)}
+.stack{display:flex;flex-direction:column;gap:8px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.list button{width:100%;text-align:left;display:flex;justify-content:space-between;gap:12px}
+.list small{color:var(--dim)}
+code{background:#12151b;padding:2px 6px;border-radius:6px;color:var(--ink)}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+
+<header class="row">
+  <button id="openBtn">Notes</button>
+  <input id="title" type="text" placeholder="Untitled note" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Note title">
+  <span id="status">Not connected</span>
+  <button id="saveBtn" class="primary">Save to Drive</button>
+  <button id="menuBtn">More</button>
+</header>
+
+<div class="row" id="tools">
+  <button id="tPen" class="on">Pen</button>
+  <button id="tHl">Highlighter</button>
+  <button id="tEr">Eraser</button>
+  <span class="sep"></span>
+  <span id="swatches" class="row" style="padding:0;border:0;background:none;overflow:visible"></span>
+  <span class="sep"></span>
+  <input id="size" type="range" min="1" max="10" value="3" aria-label="Stroke size">
+  <span class="sep"></span>
+  <button id="undo">Undo</button>
+  <button id="redo">Redo</button>
+</div>
+
+<main id="wrap">
+  <div id="sheet">
+    <canvas id="paper"></canvas>
+    <canvas id="base"></canvas>
+    <canvas id="live"></canvas>
+  </div>
+</main>
+
+<nav id="pager">
+  <button id="prev" aria-label="Previous page">‹</button>
+  <span id="pg">1 / 1</span>
+  <button id="next" aria-label="Next page">›</button>
+  <button id="add">Add page</button>
+</nav>
+
+<dialog id="notesDlg">
+  <h2>Your notes</h2>
+  <div id="notesList" class="list stack"></div>
+  <div class="stack" style="margin-top:14px">
+    <button id="newNote" class="primary">New note</button>
+    <button data-close>Close</button>
+  </div>
+</dialog>
+
+<dialog id="menuDlg">
+  <h2>More</h2>
+  <div class="stack">
+    <p style="margin:0">Paper</p>
+    <div class="seg" id="paperSeg">
+      <button data-paper="lined">Lined</button>
+      <button data-paper="grid">Grid</button>
+      <button data-paper="dots">Dots</button>
+      <button data-paper="blank">Blank</button>
+    </div>
+    <button id="fingerBtn">Draw with finger: off</button>
+    <button id="pdfBtn">Download PDF</button>
+    <button id="clearBtn" class="danger">Clear this page</button>
+    <button id="delBtn" class="danger">Delete this page</button>
+    <button id="setupBtn">Google Drive setup</button>
+    <button data-close>Done</button>
+  </div>
+</dialog>
+
+<dialog id="setupDlg">
+  <h2>Connect Google Drive</h2>
+  <ol>
+    <li>In Google Cloud Console, create a project and enable the <b>Google Drive API</b>.</li>
+    <li>Set up the OAuth consent screen (External) and add your Google account as a test user.</li>
+    <li>Create an <b>OAuth client ID</b> of type Web application. Under Authorized JavaScript origins, add <code id="origin"></code></li>
+    <li>Paste the client ID below.</li>
+  </ol>
+  <div class="stack">
+    <input id="cid" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off" autocapitalize="off" autocorrect="off">
+    <button id="cidSave" class="primary">Save client ID</button>
+    <button data-close>Cancel</button>
+  </div>
+</dialog>
+
+<script>
+const CLIENT_ID_DEFAULT = ''; // optional: paste your Google OAuth client ID here instead of using the setup dialog
+const W = 820, H = 1160;
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const FOLDER = 'Pencil Notes';
+const $ = s => document.querySelector(s);
+
+const wrap = $('#wrap'), sheet = $('#sheet');
+const cPaper = $('#paper'), cBase = $('#base'), cLive = $('#live');
+const gPaper = cPaper.getContext('2d'), gBase = cBase.getContext('2d'), gLive = cLive.getContext('2d');
+
+/* ---------- state ---------- */
+const blankPage = () => ({ strokes: [], hist: [], redo: [] });
+const newNote = () => ({ title: '', paper: 'lined', pages: [blankPage()], jsonId: null, pdfId: null });
+let note = newNote();
+let cur = 0, tool = 'pen', fingerDraw = false, size = 3, k = 1, dpr = 1, dirty = false;
+const colors = { pen: '#1b1b1f', hl: '#ffd84d' };
+const SWATCHES = {
+  pen: ['#1b1b1f', '#1f4fd8', '#d62f2f', '#1c8a4b', '#8a3ffc'],
+  hl: ['#ffd84d', '#ff8fb1', '#7be0a0', '#7cc4ff']
+};
+const page = () => note.pages[cur];
+const r1 = n => Math.round(n * 10) / 10, r2 = n => Math.round(n * 100) / 100;
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const setT = (g, s) => g.setTransform(s, 0, 0, s, 0, 0);
+
+/* ---------- paper ---------- */
+function drawPaper(g, type) {
+  g.save();
+  g.fillStyle = '#fcfcfa'; g.fillRect(0, 0, W, H);
+  g.lineWidth = 1;
+  if (type === 'lined') {
+    g.strokeStyle = '#cfd8e6'; g.beginPath();
+    for (let y = 110; y < H - 30; y += 36) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+  } else if (type === 'grid') {
+    g.strokeStyle = '#dde3ee'; g.beginPath();
+    for (let x = 30; x < W; x += 30) { g.moveTo(x, 0); g.lineTo(x, H); }
+    for (let y = 30; y < H; y += 30) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+  } else if (type === 'dots') {
+    g.fillStyle = '#b4bed0';
+    for (let x = 30; x < W; x += 30) for (let y = 30; y < H; y += 30) { g.beginPath(); g.arc(x, y, 1.2, 0, 7); g.fill(); }
+  }
+  g.restore();
+}
+function redrawPaper() {
+  gPaper.setTransform(1, 0, 0, 1, 0, 0);
+  gPaper.clearRect(0, 0, cPaper.width, cPaper.height);
+  setT(gPaper, k * dpr);
+  drawPaper(gPaper, note.paper);
+}
+
+/* ---------- strokes ---------- */
+function drawStroke(g, s) {
+  const p = s.p, n = p.length;
+  g.save();
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = s.c; g.fillStyle = s.c;
+  if (s.t === 'h') {
+    g.globalAlpha = .4; g.lineWidth = s.w;
+    g.beginPath(); g.moveTo(p[0][0], p[0][1]);
+    if (n === 1) g.lineTo(p[0][0] + .01, p[0][1]);
+    for (let i = 1; i < n - 1; i++) {
+      const m = mid(p[i], p[i + 1]);
+      g.quadraticCurveTo(p[i][0], p[i][1], m[0], m[1]);
+    }
+    if (n > 1) g.lineTo(p[n - 1][0], p[n - 1][1]);
+    g.stroke();
+  } else {
+    const wd = q => s.w * (.35 + 1.25 * q);
+    if (n === 1) {
+      g.beginPath(); g.arc(p[0][0], p[0][1], wd(p[0][2]) / 2, 0, 7); g.fill();
+    } else {
+      for (let i = 1; i < n; i++) {
+        const a = i === 1 ? p[0] : mid(p[i - 1], p[i]);
+        const b = i === n - 1 ? p[n - 1] : mid(p[i], p[i + 1]);
+        g.lineWidth = wd(p[i][2]);
+        g.beginPath(); g.moveTo(a[0], a[1]);
+        g.quadraticCurveTo(p[i][0], p[i][1], b[0], b[1]);
+        g.stroke();
+      }
+    }
+  }
+  g.restore();
+}
+function redrawBase() {
+  gBase.setTransform(1, 0, 0, 1, 0, 0);
+  gBase.clearRect(0, 0, cBase.width, cBase.height);
+  setT(gBase, k * dpr);
+  page().strokes.forEach(s => drawStroke(gBase, s));
+}
+let curStroke = null, eraserPos = null;
+function renderLive() {
+  gLive.setTransform(1, 0, 0, 1, 0, 0);
+  gLive.clearRect(0, 0, cLive.width, cLive.height);
+  setT(gLive, k * dpr);
+  if (curStroke) drawStroke(gLive, curStroke);
+  if (eraserPos) {
+    gLive.save(); gLive.strokeStyle = 'rgba(40,50,70,.6)'; gLive.lineWidth = 1.5;
+    gLive.beginPath(); gLive.arc(eraserPos[0], eraserPos[1], 8 + size * 3, 0, 7); gLive.stroke(); gLive.restore();
+  }
+}
+
+/* ---------- layout ---------- */
+function layout() {
+  const w = Math.max(280, Math.min(wrap.clientWidth - 24, 980)), h = w * H / W;
+  sheet.style.width = w + 'px'; sheet.style.height = h + 'px';
+  dpr = Math.min(window.devicePixelRatio || 1, 3); k = w / W;
+  for (const c of [cPaper, cBase, cLive]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  redrawPaper(); redrawBase(); renderLive();
+}
+new ResizeObserver(layout).observe(wrap);
+
+/* ---------- pointer input ---------- */
+let drawing = null, scrollGest = null, erased = false, penT = 0;
+function getPt(e) {
+  const r = cLive.getBoundingClientRect();
+  const pr = e.pointerType === 'pen' ? Math.max(e.pressure || 0, .08) : .5;
+  return [(e.clientX - r.left) / k, (e.clientY - r.top) / k, pr];
+}
+function distSeg(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+  let t = l ? ((x - a[0]) * dx + (y - a[1]) * dy) / l : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(x - (a[0] + t * dx), y - (a[1] + t * dy));
+}
+function eraseAt(x, y) {
+  const r = 8 + size * 3, pg = page();
+  const keep = pg.strokes.filter(s => {
+    const rad = r + s.w / 2, p = s.p;
+    if (p.length === 1) return Math.hypot(p[0][0] - x, p[0][1] - y) > rad;
+    for (let i = 1; i < p.length; i++) if (distSeg(x, y, p[i - 1], p[i]) <= rad) return false;
+    return true;
+  });
+  if (keep.length !== pg.strokes.length) { pg.strokes = keep; erased = true; redrawBase(); }
+}
+function fling(v) {
+  const step = () => { if (Math.abs(v) < .02) return; wrap.scrollTop += v * 16; v *= .95; requestAnimationFrame(step); };
+  step();
+}
+
+cLive.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && !fingerDraw) {
+    if (drawing || performance.now() - penT < 700) return; // palm rejection
+    scrollGest = { id: e.pointerId, y: e.clientY, top: wrap.scrollTop, vy: 0, ly: e.clientY, t: performance.now() };
+    cLive.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (e.pointerType === 'touch' && (drawing || performance.now() - penT < 700)) return;
+  if (drawing) return;
+  e.preventDefault();
+  if (e.pointerType === 'pen') penT = performance.now();
+  cLive.setPointerCapture(e.pointerId);
+  drawing = { id: e.pointerId };
+  const pt = getPt(e);
+  if (tool === 'eraser') {
+    page().hist.push(page().strokes.slice()); erased = false;
+    eraserPos = pt; eraseAt(pt[0], pt[1]);
+  } else {
+    curStroke = { t: tool === 'hl' ? 'h' : 'p', c: colors[tool], w: tool === 'hl' ? 8 + size * 3 : size, p: [pt] };
+  }
+  renderLive();
+});
+
+cLive.addEventListener('pointermove', e => {
+  if (scrollGest && e.pointerId === scrollGest.id) {
+    const now = performance.now(), dt = now - scrollGest.t;
+    wrap.scrollTop = scrollGest.top - (e.clientY - scrollGest.y);
+    if (dt > 0) scrollGest.vy = (scrollGest.ly - e.clientY) / dt;
+    scrollGest.ly = e.clientY; scrollGest.t = now;
+    return;
+  }
+  if (!drawing || e.pointerId !== drawing.id) return;
+  e.preventDefault();
+  if (e.pointerType === 'pen') penT = performance.now();
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of (evs.length ? evs : [e])) {
+    const pt = getPt(ev);
+    if (tool === 'eraser') { eraserPos = pt; eraseAt(pt[0], pt[1]); }
+    else {
+      const last = curStroke.p[curStroke.p.length - 1];
+      if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < .6) continue;
+      pt[2] = last[2] * .5 + pt[2] * .5; // smooth pressure
+      curStroke.p.push(pt);
+    }
+  }
+  renderLive();
+});
+
+function endPtr(e) {
+  if (scrollGest && e.pointerId === scrollGest.id) {
+    const v = scrollGest.vy; scrollGest = null;
+    if (Math.abs(v) > .1) fling(v);
+    return;
+  }
+  if (!drawing || e.pointerId !== drawing.id) return;
+  drawing = null;
+  const pg = page();
+  if (tool === 'eraser') {
+    eraserPos = null;
+    if (erased) { pg.redo = []; changed(); } else pg.hist.pop();
+  } else if (curStroke) {
+    curStroke.p = curStroke.p.map(q => [r1(q[0]), r1(q[1]), r2(q[2])]);
+    pg.hist.push(pg.strokes.slice()); if (pg.hist.length > 80) pg.hist.shift();
+    pg.redo = [];
+    pg.strokes.push(curStroke);
+    drawStroke(gBase, curStroke);
+    curStroke = null;
+    changed();
+  }
+  renderLive(); updateUi();
+}
+cLive.addEventListener('pointerup', endPtr);
+cLive.addEventListener('pointercancel', endPtr);
+cLive.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- toolbar ---------- */
+function updateUi() {
+  $('#tPen').classList.toggle('on', tool === 'pen');
+  $('#tHl').classList.toggle('on', tool === 'hl');
+  $('#tEr').classList.toggle('on', tool === 'eraser');
+  $('#undo').disabled = !page().hist.length;
+  $('#redo').disabled = !page().redo.length;
+  $('#pg').textContent = (cur + 1) + ' / ' + note.pages.length;
+  $('#prev').disabled = cur === 0;
+  $('#next').disabled = cur === note.pages.length - 1;
+  $('#swatches').style.display = tool === 'eraser' ? 'none' : '';
+  document.querySelectorAll('#paperSeg button').forEach(b => b.classList.toggle('on', b.dataset.paper === note.paper));
+  $('#fingerBtn').textContent = 'Draw with finger: ' + (fingerDraw ? 'on' : 'off');
+}
+function renderSwatches() {
+  const box = $('#swatches'); box.innerHTML = '';
+  if (tool === 'eraser') return;
+  SWATCHES[tool].forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'sw' + (colors[tool] === c ? ' on' : '');
+    b.style.background = c; b.setAttribute('aria-label', 'Colour ' + c);
+    b.onclick = () => { colors[tool] = c; renderSwatches(); };
+    box.appendChild(b);
+  });
+}
+function setTool(t) { tool = t; renderSwatches(); updateUi(); }
+$('#tPen').onclick = () => setTool('pen');
+$('#tHl').onclick = () => setTool('hl');
+$('#tEr').onclick = () => setTool('eraser');
+$('#size').oninput = e => { size = +e.target.value; };
+
+$('#undo').onclick = () => {
+  const pg = page(); if (!pg.hist.length) return;
+  pg.redo.push(pg.strokes); pg.strokes = pg.hist.pop(); redrawBase(); changed(); updateUi();
+};
+$('#redo').onclick = () => {
+  const pg = page(); if (!pg.redo.length) return;
+  pg.hist.push(pg.strokes); pg.strokes = pg.redo.pop(); redrawBase(); changed(); updateUi();
+};
+
+/* ---------- pages ---------- */
+function setPage(i) {
+  cur = i; curStroke = null; redrawBase(); renderLive(); wrap.scrollTop = 0; updateUi();
+}
+$('#prev').onclick = () => cur > 0 && setPage(cur - 1);
+$('#next').onclick = () => cur < note.pages.length - 1 && setPage(cur + 1);
+$('#add').onclick = () => { note.pages.splice(cur + 1, 0, blankPage()); setPage(cur + 1); changed(); };
+
+/* ---------- menu ---------- */
+document.querySelectorAll('dialog [data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+$('#menuBtn').onclick = () => { delArmed = false; $('#delBtn').textContent = 'Delete this page'; updateUi(); $('#menuDlg').showModal(); };
+document.querySelectorAll('#paperSeg button').forEach(b => b.onclick = () => {
+  note.paper = b.dataset.paper; redrawPaper(); changed(); updateUi();
+});
+$('#fingerBtn').onclick = () => { fingerDraw = !fingerDraw; updateUi(); };
+$('#clearBtn').onclick = () => {
+  const pg = page(); if (!pg.strokes.length) return;
+  pg.hist.push(pg.strokes.slice()); pg.redo = []; pg.strokes = [];
+  redrawBase(); changed(); updateUi(); $('#menuDlg').close();
+};
+let delArmed = false;
+$('#delBtn').onclick = () => {
+  if (!delArmed) { delArmed = true; $('#delBtn').textContent = 'Tap again to delete'; return; }
+  delArmed = false;
+  if (note.pages.length === 1) { note.pages[0] = blankPage(); setPage(0); }
+  else { note.pages.splice(cur, 1); setPage(Math.min(cur, note.pages.length - 1)); }
+  changed(); $('#delBtn').textContent = 'Delete this page'; $('#menuDlg').close();
+};
+$('#pdfBtn').onclick = async () => {
+  try {
+    const blob = await buildPdf();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = fileBase() + '.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) { setStatus(e.message, true); }
+  $('#menuDlg').close();
+};
+
+/* ---------- serialise ---------- */
+const fileBase = () => (note.title.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Untitled note');
+const toJSON = () => ({ v: 1, title: note.title, paper: note.paper, pdfId: note.pdfId, jsonId: note.jsonId, pages: note.pages.map(p => ({ strokes: p.strokes })), updated: Date.now() });
+function fromJSON(d) {
+  const pages = (d.pages && d.pages.length ? d.pages : [{ strokes: [] }]).map(p => ({ strokes: p.strokes || [], hist: [], redo: [] }));
+  return { title: d.title || '', paper: d.paper || 'lined', pages, jsonId: d.jsonId || null, pdfId: d.pdfId || null };
+}
+function loadNote(n) {
+  note = n; $('#title').value = note.title; dirty = false; redrawPaper(); setPage(0);
+  setStatus(token() ? 'Connected' : 'Not connected');
+}
+function saveLocal() { try { localStorage.setItem('pn_current', JSON.stringify(toJSON())); } catch (e) {} }
+$('#title').oninput = e => { note.title = e.target.value; changed(); };
+
+/* ---------- PDF ---------- */
+async function buildPdf() {
+  if (!window.jspdf) throw new Error('PDF library did not load. Check your connection.');
+  const pdf = new window.jspdf.jsPDF({ unit: 'pt', format: [595, 842], compress: true });
+  const S = 2, c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+  const g = c.getContext('2d');
+  note.pages.forEach((pg, i) => {
+    g.setTransform(S, 0, 0, S, 0, 0); g.clearRect(0, 0, W, H);
+    drawPaper(g, note.paper); pg.strokes.forEach(s => drawStroke(g, s));
+    if (i) pdf.addPage([595, 842]);
+    pdf.addImage(c.toDataURL('image/jpeg', .88), 'JPEG', 0, 0, 595, 842);
+  });
+  return pdf.output('blob');
+}
+
+/* ---------- Google auth ---------- */
+let tokenClient = null, accessToken = null, tokenExp = 0, pendRes = null, pendRej = null, folderId = null;
+const clientId = () => localStorage.getItem('pn_cid') || CLIENT_ID_DEFAULT;
+const token = () => (accessToken && Date.now() < tokenExp) ? accessToken : null;
+function initGIS() {
+  if (!clientId() || !window.google || !google.accounts) return;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: clientId(), scope: SCOPE,
+    callback: r => {
+      if (r.error) { pendRej && pendRej(new Error(r.error_description || r.error)); return; }
+      accessToken = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+      localStorage.setItem('pn_seen', '1');
+      pendRes && pendRes(accessToken);
+    },
+    error_callback: e => pendRej && pendRej(new Error(e.type === 'popup_closed' ? 'Sign-in was closed' : (e.message || e.type || 'Sign-in failed')))
+  });
+}
+function getToken() { // call directly from a tap so the sign-in popup is allowed
+  return new Promise((res, rej) => {
+    if (token()) return res(token());
+    if (!clientId()) { $('#origin').textContent = location.origin; $('#cid').value = ''; $('#setupDlg').showModal(); return rej(new Error('Set up Google Drive first')); }
+    if (!tokenClient) { initGIS(); }
+    if (!tokenClient) return rej(new Error('Google sign-in is still loading. Try again.'));
+    pendRes = res; pendRej = rej;
+    tokenClient.requestAccessToken({ prompt: localStorage.getItem('pn_seen') ? '' : 'consent' });
+  });
+}
+$('#setupBtn').onclick = () => { $('#menuDlg').close(); $('#origin').textContent = location.origin; $('#cid').value = clientId(); $('#setupDlg').showModal(); };
+$('#cidSave').onclick = () => {
+  const v = $('#cid').value.trim(); if (!v) return;
+  localStorage.setItem('pn_cid', v); localStorage.removeItem('pn_seen');
+  accessToken = null; tokenClient = null; initGIS();
+  $('#setupDlg').close(); setStatus('Ready. Tap Save to Drive.');
+};
+
+/* ---------- Drive ---------- */
+async function api(url, opt = {}) {
+  const t = token(); if (!t) throw new Error('Not connected. Tap Save to Drive.');
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + t } });
+  if (r.status === 401) { accessToken = null; throw new Error('Session expired. Tap Save to Drive.'); }
+  if (!r.ok) { const e = new Error('Drive error ' + r.status); e.status = r.status; throw e; }
+  return r;
+}
+async function ensureFolder() {
+  if (folderId) return folderId;
+  const q = encodeURIComponent(`name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  let j = await (await api(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&spaces=drive`)).json();
+  if (j.files && j.files.length) return (folderId = j.files[0].id);
+  j = await (await api('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder' })
+  })).json();
+  return (folderId = j.id);
+}
+async function upsert(name, mime, blob, id, folder) {
+  const meta = { name, mimeType: mime }; if (!id) meta.parents = [folder];
+  const b = 'pn' + Math.random().toString(36).slice(2);
+  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${b}--`]);
+  try {
+    const r = await api(`https://www.googleapis.com/upload/drive/v3/files${id ? '/' + id : ''}?uploadType=multipart&fields=id`, {
+      method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body
+    });
+    return (await r.json()).id;
+  } catch (e) {
+    if (id && e.status === 404) return upsert(name, mime, blob, null, folder); // file was deleted in Drive
+    throw e;
+  }
+}
+let saving = false;
+async function saveAll(withPdf) {
+  if (saving) return; saving = true;
+  try {
+    const folder = await ensureFolder();
+    if (withPdf) note.pdfId = await upsert(fileBase() + '.pdf', 'application/pdf', await buildPdf(), note.pdfId, folder);
+    note.jsonId = await upsert(fileBase() + '.pennote.json', 'application/json', new Blob([JSON.stringify(toJSON())]), note.jsonId, folder);
+    dirty = false; saveLocal();
+    setStatus('Saved to Drive ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  } finally { saving = false; }
+}
+$('#saveBtn').onclick = async () => {
+  try {
+    setStatus('Connecting…'); await getToken();
+    setStatus('Saving…'); await saveAll(true);
+  } catch (e) { setStatus(e.message || 'Could not save', true); }
+};
+
+/* ---------- notes list ---------- */
+async function flush() { if (dirty && token()) { try { await saveAll(false); } catch (e) {} } }
+$('#openBtn').onclick = async () => {
+  const list = $('#notesList'); list.textContent = 'Loading…'; $('#notesDlg').showModal();
+  try {
+    await getToken();
+    const f = await ensureFolder();
+    const q = encodeURIComponent(`'${f}' in parents and name contains '.pennote.json' and trashed=false`);
+    const j = await (await api(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=50&fields=files(id,name,modifiedTime)`)).json();
+    list.innerHTML = '';
+    if (!j.files.length) { list.textContent = 'No saved notes yet. Write something and tap Save to Drive.'; return; }
+    j.files.forEach(fl => {
+      const b = document.createElement('button');
+      const nm = document.createElement('span'); nm.textContent = fl.name.replace(/\.pennote\.json$/, '');
+      const dt = document.createElement('small'); dt.textContent = new Date(fl.modifiedTime).toLocaleDateString([], { month: 'short', day: 'numeric' });
+      b.append(nm, dt);
+      b.onclick = async () => {
+        try {
+          await flush();
+          const d = await (await api(`https://www.googleapis.com/drive/v3/files/${fl.id}?alt=media`)).json();
+          const n = fromJSON(d); n.jsonId = fl.id; loadNote(n); $('#notesDlg').close();
+        } catch (e) { setStatus(e.message, true); $('#notesDlg').close(); }
+      };
+      list.appendChild(b);
+    });
+  } catch (e) { list.textContent = e.message || 'Could not load notes'; }
+};
+$('#newNote').onclick = async () => { await flush(); loadNote(newNote()); $('#notesDlg').close(); };
+
+/* ---------- status + autosave ---------- */
+function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.classList.toggle('err', !!err); }
+let tLocal = 0, tDrive = 0;
+function changed() {
+  dirty = true; updateUi();
+  clearTimeout(tLocal); tLocal = setTimeout(saveLocal, 600);
+  clearTimeout(tDrive);
+  tDrive = setTimeout(async () => {
+    if (!token()) { setStatus('Unsaved. Tap Save to Drive.'); return; }
+    try { setStatus('Saving…'); await saveAll(false); } catch (e) { setStatus(e.message || 'Autosave failed', true); }
+  }, 4000);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveLocal(); });
+window.addEventListener('pagehide', saveLocal);
+
+/* ---------- start ---------- */
+try { const s = localStorage.getItem('pn_current'); if (s) note = fromJSON(JSON.parse(s)); } catch (e) {}
+$('#title').value = note.title;
+renderSwatches(); layout(); setPage(0);
+setStatus(clientId() ? 'Not connected' : 'Set up Drive in More');
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="initGIS()"></script>
+</body>
+</html>
